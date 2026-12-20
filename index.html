@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="番付カウンター">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+<title>番付カウンター</title>
+</head>
+<body>
+<header id="hdr">
+  <div class="hrow">
+    <div id="sessInfo" class="sess"></div>
+    <div id="confirmBadge" class="badge hidden"></div>
+  </div>
+  <label class="grow">
+    <span>自分G数</span>
+    <input id="gInput" type="number" inputmode="numeric" pattern="[0-9]*" placeholder="台のアプリの値を入力">
+  </label>
+  <div id="editBanner" class="editbanner hidden">
+    <span>過去の記録を修正中</span>
+    <button data-act="endEdit">修正を終える</button>
+  </div>
+</header>
+
+<main id="main"></main>
+<div id="dock" class="hidden"></div>
+
+<nav id="tabs">
+  <button data-tab="play">実戦</button>
+  <button data-tab="hint">示唆</button>
+  <button data-tab="rec">記録</button>
+</nav>
+
+<div id="sheet" class="sheet hidden">
+  <div class="sheet-bg"></div>
+  <div class="sheet-body" id="sheetBody"></div>
+</div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
