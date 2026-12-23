@@ -1,8 +1,14 @@
 'use strict';
 
-const VER = '0.1.4';
+const VER = '0.2.0';
 
-/* ===== マスタデータ ===== */
+/* ===== 機種 ===== */
+const MODELS = {
+  banzuke: { name: '押忍！番長番付', gLabel: '自分G数', gHint: '台のアプリの値を入力', gField: 'games' },
+  otome5: { name: '戦国乙女5', gLabel: '今のG数', gHint: '前回の当たりからのG数', gField: 'curG' },
+};
+
+/* ===== マスタデータ（番長番付） ===== */
 const ROLES = [
   { id: 'bell', name: 'ベル', color: '#eab308' },
   { id: 'suika', name: 'スイカ', color: '#22c55e' },
@@ -32,6 +38,26 @@ const TROPHIES = [
   { id: 'gold', name: '金', level: 4, kind: 'atleast', css: '#e0b020' },
   { id: 'thunder', name: '稲妻', level: 5, kind: 'atleast', css: '#7c3aed' },
   { id: 'rainbow', name: '虹', level: 6, kind: 'exact', css: RAINBOW },
+];
+
+/* ===== マスタデータ（戦国乙女5） ===== */
+const OT_MAX_CYCLE = 6;
+const OT_STAGES = { enbu: '焔舞', shien: '紫炎' };
+const OT_STRAPS = [
+  { id: 'goemon', name: 'ゴエモン', diff: true },
+  { id: 'nobunaga', name: 'ノブナガ', diff: true },
+  { id: 'hideyoshi', name: 'ヒデヨシ', diff: true },
+  { id: 'kansuke', name: 'カンスケ' },
+  { id: 'mitsuhide', name: 'ミツヒデ' },
+  { id: 'yoshiteru', name: 'ヨシテル' },
+];
+const OT_STAMPS = [
+  { id: 'none', name: 'なし', mark: '—', css: '#6b7280' },
+  { id: 'ka', name: '可', mark: '可', css: '#2563eb', confirm: { level: 2, kind: 'atleast' } },
+  { id: 'kichi', name: '吉', mark: '吉', css: '#15803d', confirm: { level: 3, kind: 'atleast' } },
+  { id: 'ryo', name: '良', mark: '良', css: '#b45309', confirm: { level: 4, kind: 'atleast' } },
+  { id: 'yu', name: '優', mark: '優', css: '#7c3aed', confirm: { level: 5, kind: 'atleast' } },
+  { id: 'goku', name: '極', mark: '極', css: '#dc2626', confirm: { level: 6, kind: 'exact' } },
 ];
 
 /* ===== ユーティリティ ===== */
@@ -79,7 +105,11 @@ const DB = (() => {
 })();
 
 /* ===== 状態 ===== */
-let S = { activeId: null, sessions: [], stores: [], reasons: [] };
+const emptyState = () => ({ activeId: null, sessions: [], stores: [], reasons: [], lastModel: 'banzuke' });
+let S = emptyState();
+let loadFailed = false; // 読み込みに失敗したときは、上書きを防ぐため保存しない
+let newModel = null; // 開始画面で選んでいる機種
+let odraft = null; // 戦国乙女5の入力の下書き
 let editingId = null; // 過去の記録を修正中のときのID
 let tab = 'play';
 let pop = null;
@@ -92,21 +122,30 @@ const cur = () => {
   return S.sessions.find((s) => s.id === id) || null;
 };
 const emptyEnds = () => Object.fromEntries(ENDS.map((e) => [e.id, 0]));
-function newSession(date, store, machine) {
-  return {
-    id: uid(), status: 'active', date, store, machine, games: null,
-    roles: { bell: 0, suika: 0, cherry: 0 }, hits: [], ends: emptyEnds(), confirms: [],
+function newSession(model, date, store, machine) {
+  return normalize({
+    id: uid(), model, status: 'active', date, store, machine,
     createdAt: Date.now(), updatedAt: Date.now(),
-  };
+  });
 }
 function normalize(s) {
+  if (!MODELS[s.model]) s.model = 'banzuke'; // 機種名のない古い記録は番長番付
+  s.confirms = s.confirms || [];
+  if (s.model === 'otome5') {
+    s.log = s.log || [];
+    s.stamps = Object.assign(Object.fromEntries(OT_STAMPS.map((x) => [x.id, 0])), s.stamps || {});
+    s.startG = s.startG ?? null;
+    s.curG = s.curG ?? null;
+    return s;
+  }
+  s.games = s.games ?? null;
   s.roles = Object.assign({ bell: 0, suika: 0, cherry: 0 }, s.roles || {});
   s.ends = Object.assign(emptyEnds(), s.ends || {});
   s.hits = s.hits || [];
-  s.confirms = s.confirms || [];
   return s;
 }
 function save() {
+  if (loadFailed) { toast('データを読み込めていません。開き直してください'); return; }
   const s = cur();
   if (s) s.updatedAt = Date.now();
   DB.set('state', S).catch(() => toast('保存に失敗しました'));
@@ -155,11 +194,14 @@ function render() { renderHeader(); renderTabs(); renderMain(); }
 function renderHeader() {
   const s = cur();
   $('#sessInfo').textContent = s
-    ? [s.date, s.store || '店舗未入力', s.machine ? s.machine + '番台' : ''].filter(Boolean).join('  ')
+    ? [MODELS[s.model].name, s.date, s.store || '店舗未入力', s.machine ? s.machine + '番台' : ''].filter(Boolean).join('  ')
     : '遊技を開始してください';
   const g = $('#gInput');
   g.disabled = !s;
-  if (document.activeElement !== g) g.value = s && s.games != null ? s.games : '';
+  const md = MODELS[s ? s.model : 'banzuke'];
+  $('#gLabel').textContent = md.gLabel;
+  g.placeholder = md.gHint;
+  if (document.activeElement !== g) g.value = s && s[md.gField] != null ? s[md.gField] : '';
   const b = $('#confirmBadge');
   const st = s && strongest(s);
   if (st) { b.textContent = confirmLabel(st) + '確定'; b.classList.remove('hidden'); }
@@ -182,11 +224,11 @@ function renderMain() {
     m.innerHTML = `<div class="empty"><p>遊技中の記録がありません。</p><button class="primary big" data-act="goRec">記録タブで遊技を始める</button></div>`;
     d.classList.add('hidden');
   } else if (tab === 'play') {
-    m.innerHTML = playHTML(s);
-    d.innerHTML = dockHTML(s);
+    m.innerHTML = s.model === 'otome5' ? otPlayHTML(s) : playHTML(s);
+    d.innerHTML = s.model === 'otome5' ? otDockHTML(s) : dockHTML(s);
     d.classList.remove('hidden');
   } else {
-    m.innerHTML = hintHTML(s);
+    m.innerHTML = s.model === 'otome5' ? otHintHTML(s) : hintHTML(s);
     d.classList.add('hidden');
   }
   document.body.style.setProperty('--dockh', d.classList.contains('hidden') ? '0px' : d.offsetHeight + 'px');
@@ -285,14 +327,7 @@ function hintHTML(s) {
     }).join('')}
   </div></section>`;
 
-  h += `<section class="sec"><h2>設定確定の記録</h2>`;
-  h += s.confirms.length
-    ? `<ul class="clist">${s.confirms.map((c) => `<li>
-        <b>${confirmLabel(c)}</b><span>${esc(c.reason || '')}</span>
-        <span class="mut">${c.g != null ? c.g + 'G' : ''}</span>
-        <button class="small" data-act="cDel" data-id="${c.id}">削除</button></li>`).join('')}</ul>`
-    : `<p class="mut">まだありません。</p>`;
-  h += `<button class="wide" data-act="cOpen">＋ 手動で追加</button></section>`;
+  h += confirmsHTML(s);
 
   h += `<section class="sec"><h2>終了画面の画像</h2>
     <p class="mut">写真から各画面の画像を選ぶと、上のボタンに表示されます。画像はこの端末の中にだけ保存されます。</p>
@@ -303,14 +338,28 @@ function hintHTML(s) {
   return h;
 }
 
+function confirmsHTML(s) {
+  let h = `<section class="sec"><h2>設定確定の記録</h2>`;
+  h += s.confirms.length
+    ? `<ul class="clist">${s.confirms.map((c) => `<li>
+        <b>${confirmLabel(c)}</b><span>${esc(c.reason || '')}</span>
+        <span class="mut">${c.g != null ? c.g + 'G' : ''}</span>
+        <button class="small" data-act="cDel" data-id="${c.id}">削除</button></li>`).join('')}</ul>`
+    : `<p class="mut">まだありません。</p>`;
+  return h + `<button class="wide" data-act="cOpen">＋ 手動で追加</button></section>`;
+}
+
 /* --- 記録タブ --- */
 function basicForm(s) {
   return `<div class="form">
     <label class="fld"><span>日付</span><input type="date" data-field="date" value="${esc(s.date)}"></label>
     <label class="fld"><span>店舗名</span><input type="text" data-field="store" list="storeList" value="${esc(s.store)}" placeholder="店舗名"></label>
     <label class="fld"><span>台番号</span><input type="text" inputmode="numeric" data-field="machine" value="${esc(s.machine)}" placeholder="123"></label>
+    ${s.model === 'otome5' ? `<label class="fld"><span>${OT_STARTG_LABEL}</span><input type="number" inputmode="numeric" pattern="[0-9]*" data-field="startG" value="${s.startG ?? ''}" placeholder="0"></label>` : ''}
   </div>`;
 }
+
+const OT_STARTG_LABEL = '打ち始めのG数（前回の当たりから。途中から打つ時だけ）';
 
 function recHTML() {
   const storeList = `<datalist id="storeList">${S.stores.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`;
@@ -319,18 +368,22 @@ function recHTML() {
 
   if (editingId) {
     const s = cur();
-    h += `<section class="sec"><h2>修正中の記録</h2>${basicForm(s)}
+    h += `<section class="sec"><h2>修正中の記録<small>${MODELS[s.model].name}</small></h2>${basicForm(s)}
       <p class="mut" style="margin-top:8px">「実戦」「示唆」タブで、この記録のカウントや履歴を修正できます。</p>
       <button class="primary wide big" data-act="endEdit">修正を終える</button></section>`;
   } else if (active) {
-    h += `<section class="sec"><h2>遊技中</h2>${basicForm(active)}
+    h += `<section class="sec"><h2>遊技中<small>${MODELS[active.model].name}</small></h2>${basicForm(active)}
       <div class="btnrow"><button data-act="recShare" data-id="${active.id}">結果を共有</button><button data-act="recCsv" data-id="${active.id}">CSVを保存</button></div>
       <button class="primary wide big" data-act="finish">遊技を終了して保存</button></section>`;
   } else {
+    const nm = newModel || S.lastModel;
     h += `<section class="sec"><h2>新しい遊技を始める</h2><div class="form">
+      <div class="fld"><span>機種</span><div class="kinds">${Object.entries(MODELS).map(([k, v]) =>
+        `<button data-act="model" data-v="${k}" class="${k === nm ? 'sel' : ''}">${v.name}</button>`).join('')}</div></div>
       <label class="fld"><span>日付</span><input id="newDate" type="date" value="${today()}"></label>
       <label class="fld"><span>店舗名</span><input id="newStore" type="text" list="storeList" placeholder="店舗名"></label>
       <label class="fld"><span>台番号</span><input id="newMachine" type="text" inputmode="numeric" placeholder="123"></label>
+      <label id="newStartGRow" class="fld ${nm === 'otome5' ? '' : 'hidden'}"><span>${OT_STARTG_LABEL}</span><input id="newStartG" type="number" inputmode="numeric" pattern="[0-9]*" placeholder="0"></label>
     </div><button class="primary wide big" data-act="start">遊技を始める</button></section>`;
   }
 
@@ -339,11 +392,11 @@ function recHTML() {
   h += `<section class="sec"><h2>過去の記録（${done.length}件）</h2>`;
   h += done.length
     ? `<ul class="rlist">${done.map((s) => {
-        const st = hitStats(s);
         const cf = strongest(s);
         return `<li>
+          <div class="rmodel">${MODELS[s.model].name}</div>
           <div class="rmain"><b>${esc(s.date)}</b> ${esc(s.store || '店舗未入力')} ${s.machine ? esc(s.machine) + '番台' : ''}</div>
-          <div class="rsub">自分G ${s.games ?? '—'} ／ CZ ${st.cz.length} ／ 上位 ${st.up.length} ／ 直撃 ${st.di.length}${cf ? ` ／ <span class="cf">${confirmLabel(cf)}確定</span>` : ''}</div>
+          <div class="rsub">${s.model === 'otome5' ? otBrief(s) : bzBrief(s)}${cf ? ` ／ <span class="cf">${confirmLabel(cf)}確定</span>` : ''}</div>
           <div class="ract">
             <button class="small" data-act="recEdit" data-id="${s.id}">修正</button>
             <button class="small" data-act="recShare" data-id="${s.id}">共有</button>
@@ -362,8 +415,12 @@ function recHTML() {
     </div>
     <p class="mut" style="margin-top:8px">バックアップには終了画面の画像は含まれません。</p>
   </section>
-  <p class="ver">番付カウンター v${VER}</p>`;
+  <p class="ver">スロットカウンター v${VER}</p>`;
   return h;
+}
+function bzBrief(s) {
+  const st = hitStats(s);
+  return `自分G ${s.games ?? '—'} ／ CZ ${st.cz.length} ／ 上位 ${st.up.length} ／ 直撃 ${st.di.length}`;
 }
 
 /* ===== シート（下から出る入力画面） ===== */
@@ -377,6 +434,7 @@ function closeSheet() {
   document.body.classList.remove('noscroll');
   draft = null;
   cdraft = null;
+  odraft = null;
 }
 const sheetErr = (msg) => { const e = $('#sheetErr'); if (e) e.textContent = msg; };
 
@@ -444,16 +502,328 @@ function commitConfirm() {
   toast('設定確定を記録しました');
 }
 
+/* ===== 戦国乙女5 ===== */
+const otWin = (e) => e.type !== 'strap' && e.result === 'win';
+const otStrap = (id) => OT_STRAPS.find((x) => x.id === id);
+
+// 履歴を「当たりまで」の単位に分ける。strap は滞在モード（3体を優先し、同じなら新しい方）
+function otBlocks(s) {
+  const mk = (entries, win) => ({
+    entries, win,
+    strap: entries.filter((e) => e.type === 'strap').reduce((b, e) => (b && b.n > e.n ? b : e), null),
+  });
+  const wins = [];
+  let c = [];
+  for (const e of s.log) {
+    c.push(e);
+    if (otWin(e)) { wins.push(mk(c, e)); c = []; }
+  }
+  return { wins, now: mk(c, null) };
+}
+function otNextCycle(entries) {
+  let c = 1;
+  for (const e of entries) {
+    if (e.type === 'omen') c = Math.min(OT_MAX_CYCLE, e.cycle + 1);
+    else if (e.type === 'attack') c = e.cycle;
+  }
+  return c;
+}
+function otStats(s) {
+  const { wins, now } = otBlocks(s);
+  const all = [...wins, now];
+  const omens = s.log.filter((e) => e.type === 'omen');
+  const sumG = wins.reduce((a, b) => a + (b.win.g || 0), 0);
+  const nowG = Math.max(s.curG || 0, ...now.entries.map((e) => e.g || 0));
+  const atk = (blocks) => {
+    const a = blocks.flatMap((b) => b.entries.filter((e) => e.type === 'attack'));
+    const inn = a.filter((e) => e.entered);
+    return { n: a.length, inn: inn.length, w: inn.filter(otWin).length };
+  };
+  const isKan = (b) => !!b.strap && b.strap.chara === 'kansuke';
+  const known = wins.filter((b) => b.strap);
+  return {
+    wins, now,
+    total: Math.max(0, sumG + nowG - (s.startG || 0)),
+    avg: wins.length ? Math.round(sumG / wins.length) : null,
+    cycles: Array.from({ length: OT_MAX_CYCLE }, (_, i) => {
+      const a = omens.filter((e) => e.cycle === i + 1);
+      return { c: i + 1, n: a.length, w: a.filter(otWin).length, aw: s.log.filter((e) => e.type === 'attack' && e.cycle === i + 1 && otWin(e)).length };
+    }),
+    stages: Object.entries(OT_STAGES).map(([id, name]) => {
+      const a = omens.filter((e) => e.stage === id);
+      return { id, name, n: a.length, w: a.filter(otWin).length };
+    }),
+    omenN: omens.length,
+    atk: atk(all.filter((b) => !isKan(b))),
+    atkKan: atk(all.filter(isKan)),
+    known: known.length,
+    straps: OT_STRAPS.map((x) => ({ ...x, n: known.filter((b) => b.strap.chara === x.id).length })),
+  };
+}
+const otWinText = (w) => `${w.cycle}周期目・${w.g != null ? w.g + 'G' : '—'} ${w.type === 'omen' ? OT_STAGES[w.stage] : '乙女アタック'}`;
+const otStrapText = (x) => (x ? `${otStrap(x.chara).name} ${x.n}体` : '不明');
+function otEntryText(e) {
+  if (e.type === 'strap') return `ストラップ ${otStrapText(e)}`;
+  const g = e.g != null ? e.g + 'G' : '';
+  if (e.type === 'omen') return [`${e.cycle}周期目`, g, OT_STAGES[e.stage], RESULTS[e.result]].filter(Boolean).join(' ');
+  return [`${e.cycle}周期目`, g, '乙女アタック', e.entered ? '突入' : '非突入', e.entered ? RESULTS[e.result] : ''].filter(Boolean).join(' ');
+}
+function otBrief(s) {
+  const st = otStats(s);
+  return `当たり ${st.wins.length} ／ AT初当り ${prob(st.total, st.wins.length)} ／ 総G ${st.total}`;
+}
+
+function otDockHTML(s) {
+  const { now } = otBlocks(s);
+  return `<button class="otstrap" data-act="otStrap">乙女ストラップ（見えた時だけ）</button>
+    <div class="otbtns">
+      <button class="hb hb-cz" data-act="otOmen">前兆<b>${otNextCycle(now.entries)}周期目</b></button>
+      <button class="hb hb-direct" data-act="otAttack">乙女アタック<b>突入／非突入</b></button>
+    </div>`;
+}
+
+function otEntryHTML(e) {
+  if (e.type === 'strap') {
+    return `<li><button class="hitem" data-act="otEdit" data-id="${e.id}"><span class="hno"></span><span class="hg"></span><span class="htype t-strap">ストラップ</span><span>${otStrapText(e)}</span></button></li>`;
+  }
+  const tag = e.type === 'omen' ? `<span class="htype t-${e.stage}">${OT_STAGES[e.stage]}</span>` : `<span class="htype t-direct">乙女アタック</span>`;
+  const res = e.type === 'attack' && !e.entered
+    ? `<span class="hres r-lose">非突入</span>`
+    : `<span class="hres r-${e.result}">${RESULTS[e.result]}</span>`;
+  return `<li><button class="hitem" data-act="otEdit" data-id="${e.id}"><span class="hno">${e.cycle}周期</span><span class="hg">${e.g != null ? e.g + 'G' : '—'}</span>${tag}${res}</button></li>`;
+}
+
+function otPlayHTML(s) {
+  const st = otStats(s);
+  const nw = st.wins.length;
+  let h = `<section class="sec"><h2>当たりの集計<small>総G ${st.total}</small></h2><div class="stats3">
+    <div><span>当たり</span><b>${nw}</b></div>
+    <div><span>平均G数</span><b>${st.avg ?? '—'}</b></div>
+    <div><span>AT初当り</span><b>${prob(st.total, nw)}</b></div>
+  </div></section>`;
+
+  h += `<section class="sec"><h2>当たるまでの履歴<small>タップで修正</small></h2>`;
+  h += st.wins.map((b, i) => `<div class="otblock win"${i === nw - 1 && !st.now.entries.length ? ' id="otLast"' : ''}>
+      <div class="othead"><div><small>${i + 1}回目の当たり</small><b>${otWinText(b.win)}</b></div>
+      <button class="small" data-act="otStrap" data-id="${b.win.id}">${b.strap ? otStrapText(b.strap) : 'モード不明'}</button></div>
+      <ul class="hlist">${b.entries.map(otEntryHTML).join('')}</ul></div>`).join('');
+  if (st.now.entries.length) {
+    h += `<div class="otblock" id="otLast"><div class="othead"><div><small>今のハマり中</small><b>次は${otNextCycle(st.now.entries)}周期目</b></div>
+      ${st.now.strap ? `<span class="mut">${otStrapText(st.now.strap)}</span>` : ''}</div>
+      <ul class="hlist">${st.now.entries.map(otEntryHTML).join('')}</ul></div>`;
+  }
+  if (!s.log.length) h += `<p class="mut">まだ記録がありません。下の「前兆」「乙女アタック」から入力します。</p>`;
+  h += `</section>`;
+
+  h += `<section class="sec"><h2>周期別</h2><table class="tbl">
+    <thead><tr><th>周期</th><th>前兆</th><th>当たり</th><th>割合</th><th>アタック当たり</th></tr></thead><tbody>
+    ${st.cycles.map((x) => `<tr><td>${x.c}周期目</td><td>${x.n}</td><td>${x.w}</td><td>${pct(x.w, x.n)}</td><td>${x.aw}</td></tr>`).join('')}
+    </tbody></table></section>`;
+
+  h += `<section class="sec"><h2>焔舞と紫炎</h2><table class="tbl">
+    <thead><tr><th>種類</th><th>回数</th><th>比率</th><th>当たり</th><th>成功率</th></tr></thead><tbody>
+    ${st.stages.map((x) => `<tr><td>${x.name}</td><td>${x.n}</td><td>${pct(x.n, st.omenN)}</td><td>${x.w}</td><td>${pct(x.w, x.n)}</td></tr>`).join('')}
+    </tbody></table></section>`;
+
+  const row = (name, a) => `<tr><td>${name}</td><td>${a.n}</td><td>${a.inn}</td><td>${pct(a.inn, a.n)}</td><td>${pct(a.w, a.inn)}</td></tr>`;
+  h += `<section class="sec"><h2>乙女アタック</h2><table class="tbl">
+    <thead><tr><th></th><th>0pt到達</th><th>突入</th><th>突入率</th><th>成功率</th></tr></thead><tbody>
+    ${row('通常', st.atk)}${st.atkKan.n ? row('カンスケ中', st.atkKan) : ''}
+    </tbody></table></section>`;
+
+  h += `<section class="sec"><h2>滞在モード<small>不明 ${nw - st.known}回</small></h2><table class="tbl">
+    <thead><tr><th>モード</th><th>回数</th><th>割合</th></tr></thead><tbody>
+    ${st.straps.map((x) => `<tr><td>${x.name}${x.diff ? ' <span class="diff">設定差あり</span>' : ''}</td><td>${x.n}</td><td>${pct(x.n, st.known)}</td></tr>`).join('')}
+    </tbody></table></section>`;
+  return h;
+}
+
+function otHintHTML(s) {
+  const tot = OT_STAMPS.reduce((a, x) => a + s.stamps[x.id], 0);
+  return `<section class="sec"><h2>ボーナス終了画面のスタンプ（${tot}回）</h2><div class="tlist">
+    ${OT_STAMPS.map((x) => `<div class="trow" data-pop="stamp-${x.id}">
+      <span class="tchip kanji" style="background:${x.css}">${x.mark}</span>
+      <div class="tname"><b>${x.name}</b><span>${x.confirm ? confirmLabel(x.confirm) + '濃厚' : '示唆なし'}</span><span>${pct(s.stamps[x.id], tot)}</span></div>
+      <span class="tcount">${s.stamps[x.id]}</span>
+      <button class="minus" data-act="stamp" data-id="${x.id}" data-d="-1" aria-label="${x.name}を1減らす">−</button>
+      <button class="plus" data-act="stamp" data-id="${x.id}" data-d="1" aria-label="${x.name}を1増やす">＋</button>
+    </div>`).join('')}
+  </div></section>` + confirmsHTML(s);
+}
+
+/* 入力シート。odraft.id があれば修正 */
+function otOpen(type, id) {
+  const s = cur();
+  const src = id && s.log.find((e) => e.id === id);
+  odraft = src ? { ...src } : { type, cycle: otNextCycle(otBlocks(s).now.entries), g: null };
+  const d = odraft;
+  const cls = (on) => (on ? 'sel' : '');
+  const gField = `<label class="fld"><span>ゲーム数（前回の当たりから。ハズレの時は省略できます）</span>
+    <input id="otG" type="number" inputmode="numeric" pattern="[0-9]*" value="${d.g ?? ''}" placeholder="例：245"></label>`;
+  const results = `<p class="lbl">結果（押すと記録されます）</p><div class="results">
+    <button class="win ${cls(d.result === 'win')}" data-act="otResult" data-v="win">当たり</button>
+    <button class="lose ${cls(d.result === 'lose')}" data-act="otResult" data-v="lose">ハズレ</button></div>`;
+  let h = `<div class="shead"><h3>${d.type === 'omen' ? '前兆' : '乙女アタック'}${id ? 'を修正' : ''}</h3><button class="small" data-act="sheetClose">閉じる</button></div>
+    <p class="lbl">周期</p><div class="levels">${Array.from({ length: OT_MAX_CYCLE }, (_, i) => i + 1).map((n) =>
+      `<button data-act="otPick" data-k="cycle" data-v="${n}" class="${cls(d.cycle === n)}">${n}</button>`).join('')}</div>`;
+  if (d.type === 'omen') {
+    h += `<p class="lbl">種類</p><div class="kinds">${Object.entries(OT_STAGES).map(([k, v]) =>
+      `<button class="stage-${k} ${cls(d.stage === k)}" data-act="otPick" data-k="stage" data-v="${k}">${v}</button>`).join('')}</div>
+      <div style="margin-top:12px">${gField}</div>${results}`;
+  } else {
+    h += `<p class="lbl">巫女ポイント0pt時の結果</p><div class="kinds">
+      <button class="${cls(d.entered === false)}" data-act="otMiss">非突入（記録）</button>
+      <button class="${cls(d.entered)}" data-act="otEnter">突入</button></div>
+      <div id="otMore" class="${d.entered ? '' : 'hidden'}" style="margin-top:12px">${gField}${results}</div>`;
+  }
+  h += `<p id="sheetErr" class="err"></p>`;
+  if (id) h += `<button class="danger wide" data-act="otDel">この履歴を削除</button>`;
+  openSheet(h);
+}
+
+// target は「どの当たりのストラップか」。'' は今のハマり中、それ以外は当たりの記録のID
+function otOpenStrap(winId, editId) {
+  const s = cur();
+  const { wins, now } = otBlocks(s);
+  const last = wins[wins.length - 1];
+  const src = editId && s.log.find((e) => e.id === editId);
+  odraft = src ? { ...src } : { type: 'strap', chara: null, target: winId || (last && !now.entries.length ? last.win.id : '') };
+  const d = odraft;
+  let where = '';
+  if (!src && winId) {
+    where = `<p class="mut">${wins.findIndex((b) => b.win.id === winId) + 1}回目の当たりに記録します。</p>`;
+  } else if (!src && last) {
+    where = `<p class="lbl">どの当たりの分か</p><div class="kinds">
+      <button data-act="otPick" data-k="target" data-v="${last.win.id}" class="${d.target ? 'sel' : ''}">直前の当たり</button>
+      <button data-act="otPick" data-k="target" data-v="" class="${d.target ? '' : 'sel'}">今のハマり中</button></div>`;
+  }
+  openSheet(`<div class="shead"><h3>乙女ストラップ${src ? 'を修正' : ''}</h3><button class="small" data-act="sheetClose">閉じる</button></div>
+    ${where}
+    <p class="lbl">キャラ</p><div class="charas">${OT_STRAPS.map((x) =>
+      `<button data-act="otPick" data-k="chara" data-v="${x.id}" class="${d.chara === x.id ? 'sel' : ''}">${x.name}</button>`).join('')}</div>
+    <p class="lbl">そろった数（押すと記録されます）</p><div class="kinds">
+      <button class="big ${d.n === 2 ? 'sel' : ''}" data-act="otStrapSave" data-v="2">2体</button>
+      <button class="big ${d.n === 3 ? 'sel' : ''}" data-act="otStrapSave" data-v="3">3体</button></div>
+    <p id="sheetErr" class="err"></p>
+    ${src ? '<button class="danger wide" data-act="otDel">この履歴を削除</button>' : ''}`);
+}
+
+function otCommit(rec, before) {
+  const s = cur();
+  const idx = s.log.findIndex((e) => e.id === rec.id);
+  if (idx >= 0) s.log[idx] = rec;
+  else {
+    const at = before ? s.log.findIndex((e) => e.id === before) : -1;
+    if (at >= 0) s.log.splice(at, 0, rec); else s.log.push(rec);
+    if (otWin(rec)) s.curG = null; // 当たったら、今のG数は数え直し
+  }
+  closeSheet(); save(); render();
+  if (idx < 0 && !before) { const el = $('#otLast'); if (el) el.scrollIntoView({ block: 'end' }); }
+  toast(`${otEntryText(rec)} を記録しました`);
+}
+
+function otClick(a, b, s) {
+  const id = b.dataset.id, v = b.dataset.v, d = odraft;
+  const base = () => ({ id: d.id || uid(), type: d.type, at: d.at || Date.now() });
+  switch (a) {
+    case 'otOmen': otOpen('omen'); break;
+    case 'otAttack': otOpen('attack'); break;
+    case 'otStrap': otOpenStrap(id); break;
+    case 'otEdit': {
+      const e = s.log.find((x) => x.id === id);
+      if (e.type === 'strap') otOpenStrap(null, id); else otOpen(e.type, id);
+      break;
+    }
+    case 'otPick': {
+      const k = b.dataset.k;
+      d[k] = k === 'cycle' ? Number(v) : v;
+      document.querySelectorAll(`[data-act="otPick"][data-k="${k}"]`).forEach((x) => x.classList.toggle('sel', x === b));
+      sheetErr(''); break;
+    }
+    case 'otEnter':
+      d.entered = true;
+      document.querySelector('[data-act="otMiss"]').classList.remove('sel');
+      b.classList.add('sel');
+      $('#otMore').classList.remove('hidden'); break;
+    case 'otMiss': otCommit({ ...base(), cycle: d.cycle, entered: false, g: null, result: null }); break;
+    case 'otResult': {
+      const g = num($('#otG').value);
+      if (d.type === 'omen' && !d.stage) { sheetErr('先に焔舞か紫炎を選んでください'); break; }
+      if (v === 'win' && g == null) { sheetErr('当たりの時はゲーム数を入力してください'); break; }
+      const rec = { ...base(), cycle: d.cycle, g, result: v };
+      if (d.type === 'omen') rec.stage = d.stage; else rec.entered = true;
+      otCommit(rec); break;
+    }
+    case 'otStrapSave':
+      if (!d.chara) { sheetErr('先にキャラを選んでください'); break; }
+      otCommit({ ...base(), chara: d.chara, n: Number(v) }, d.target); break;
+    case 'otDel':
+      if (confirm('この履歴を削除しますか？')) {
+        s.log = s.log.filter((e) => e.id !== d.id);
+        closeSheet(); save(); render(); toast('削除しました');
+      }
+      break;
+  }
+}
+
+function otCsvRows(s, base) {
+  const st = otStats(s);
+  const nw = st.wins.length;
+  const rows = [
+    [...base, '基本情報', '総G数', '', '', '', st.total, '', ''],
+    [...base, '集計', 'AT初当り', '', '', '', nw, '', prob(st.total, nw)],
+    [...base, '集計', '乙女アタック突入', '', '', '', st.atk.inn, '', `${pct(st.atk.inn, st.atk.n)}（0pt到達${st.atk.n}回）`],
+  ];
+  if (st.atkKan.n) rows.push([...base, '集計', '乙女アタック突入（カンスケ中）', '', '', '', st.atkKan.inn, '', `${pct(st.atkKan.inn, st.atkKan.n)}（0pt到達${st.atkKan.n}回）`]);
+  [...st.wins, st.now].forEach((b, i) => b.entries.forEach((e) => {
+    const no = b.win ? `${i + 1}回目の当たりまで` : '当たりなし（終了時）';
+    if (e.type === 'strap') rows.push([...base, '履歴', '乙女ストラップ', '', otStrap(e.chara).name, `${e.n}体`, '', '', no]);
+    else rows.push([...base, '履歴', e.type === 'omen' ? '前兆' : '乙女アタック', e.cycle, e.type === 'omen' ? OT_STAGES[e.stage] : (e.entered ? '突入' : '非突入'), e.result ? RESULTS[e.result] : '', '', e.g ?? '', no]);
+  }));
+  OT_STAMPS.forEach((x) => rows.push([...base, 'スタンプ', x.name, '', '', '', s.stamps[x.id], '', '']));
+  return rows;
+}
+
+function otSummary(s) {
+  const st = otStats(s);
+  const nw = st.wins.length;
+  const L = [];
+  L.push(`総G数：${st.total}G`);
+  L.push('■当たり');
+  L.push(`${nw}回（${prob(st.total, nw)}）／平均 ${st.avg ?? '—'}G`);
+  L.push('■周期別（当たり/前兆）');
+  st.cycles.filter((x) => x.n || x.aw).forEach((x) => L.push(`${x.c}周期目：${x.w}/${x.n}（${pct(x.w, x.n)}）${x.aw ? `・アタック当たり${x.aw}回` : ''}`));
+  L.push('■焔舞と紫炎');
+  st.stages.forEach((x) => L.push(`${x.name}：${x.n}回（${pct(x.n, st.omenN)}）・成功 ${x.w}/${x.n}`));
+  L.push('■乙女アタック');
+  L.push(`突入 ${st.atk.inn}/${st.atk.n}（${pct(st.atk.inn, st.atk.n)}）・成功 ${st.atk.w}/${st.atk.inn}`);
+  if (st.atkKan.n) L.push(`カンスケ中：突入 ${st.atkKan.inn}/${st.atkKan.n}（${pct(st.atkKan.inn, st.atkKan.n)}）・成功 ${st.atkKan.w}/${st.atkKan.inn}`);
+  L.push('■当たるまでの履歴');
+  st.wins.forEach((b, i) => {
+    L.push(`${i + 1}回目の当たり：${otWinText(b.win)}［${otStrapText(b.strap)}］`);
+    b.entries.forEach((e) => L.push(`  ${otEntryText(e)}`));
+  });
+  if (st.now.entries.length) { L.push('当たりなし（終了時）'); st.now.entries.forEach((e) => L.push(`  ${otEntryText(e)}`)); }
+  if (!s.log.length) L.push('なし');
+  const stamps = OT_STAMPS.filter((x) => s.stamps[x.id]);
+  L.push('■スタンプ');
+  L.push(stamps.length ? stamps.map((x) => `${x.name} ${s.stamps[x.id]}回`).join('／') : 'なし');
+  return L;
+}
+
 /* ===== 出力 ===== */
 function csvRows(s) {
-  const base = [s.date, s.store, s.machine, s.id];
+  const base = [s.date, MODELS[s.model].name, s.store, s.machine, s.id];
+  const conf = s.confirms.map((c) => [...base, '設定確定', confirmLabel(c), '', '', '', '', c.g ?? '', c.reason || '']);
+  return [...(s.model === 'otome5' ? otCsvRows(s, base) : bzCsvRows(s, base)), ...conf];
+}
+function bzCsvRows(s, base) {
   const tot = ENDS.reduce((a, e) => a + s.ends[e.id], 0);
   const rows = [];
-  rows.push([...base, '基本情報', '自分G数', '', '', s.games ?? '', '', '']);
-  ROLES.forEach((r) => rows.push([...base, '小役', r.name, '', '', s.roles[r.id], '', prob(s.games, s.roles[r.id])]));
-  s.hits.forEach((h, i) => rows.push([...base, '当選', HIT_TYPES[h.type], h.color ? czc(h.color).name : '', h.result ? RESULTS[h.result] : '', '', h.g ?? '', `#${i + 1}`]));
-  ENDS.forEach((e) => rows.push([...base, 'AT終了画面', e.name, '', '', s.ends[e.id], '', pct(s.ends[e.id], tot)]));
-  s.confirms.forEach((c) => rows.push([...base, '設定確定', confirmLabel(c), '', '', '', c.g ?? '', c.reason || '']));
+  rows.push([...base, '基本情報', '自分G数', '', '', '', s.games ?? '', '', '']);
+  ROLES.forEach((r) => rows.push([...base, '小役', r.name, '', '', '', s.roles[r.id], '', prob(s.games, s.roles[r.id])]));
+  s.hits.forEach((h, i) => rows.push([...base, '当選', HIT_TYPES[h.type], '', h.color ? czc(h.color).name : '', h.result ? RESULTS[h.result] : '', '', h.g ?? '', `#${i + 1}`]));
+  ENDS.forEach((e) => rows.push([...base, 'AT終了画面', e.name, '', '', '', s.ends[e.id], '', pct(s.ends[e.id], tot)]));
   return rows;
 }
 const csvCell = (v) => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
@@ -476,15 +846,23 @@ async function saveFile(name, content, mime) {
 
 function exportCSV(list, name) {
   if (!list.length) { toast('書き出す記録がありません'); return; }
-  const head = ['日付', '店舗', '台番号', '記録ID', '区分', '項目', '色', '結果', '回数', 'ゲーム数', '備考'];
+  const head = ['日付', '機種', '店舗', '台番号', '記録ID', '区分', '項目', '周期', '色・種類', '結果', '回数', 'ゲーム数', '備考'];
   const lines = [head, ...list.flatMap(csvRows)].map((r) => r.map(csvCell).join(','));
   saveFile(name, '\uFEFF' + lines.join('\r\n'), 'text/csv');
 }
 
 function summary(s) {
+  const L = [`【${MODELS[s.model].name}】${s.date} ${s.store || ''} ${s.machine ? s.machine + '番台' : ''}`.trim()];
+  L.push(...(s.model === 'otome5' ? otSummary(s) : bzSummary(s)));
+  L.push('■設定確定');
+  if (s.confirms.length) s.confirms.forEach((c) => L.push(`${confirmLabel(c)}${c.reason ? '（' + c.reason + '）' : ''}`));
+  else L.push('なし');
+  return L.join('\n');
+}
+
+function bzSummary(s) {
   const st = hitStats(s);
   const L = [];
-  L.push(`【押忍！番長番付】${s.date} ${s.store || ''} ${s.machine ? s.machine + '番台' : ''}`.trim());
   L.push(`自分G数：${s.games ?? '—'}G`);
   L.push('■小役');
   ROLES.forEach((r) => L.push(`${r.name}：${s.roles[r.id]}回（${prob(s.games, s.roles[r.id])}）`));
@@ -508,10 +886,7 @@ function summary(s) {
   L.push('■AT終了画面');
   if (tot) ENDS.filter((e) => s.ends[e.id]).forEach((e) => L.push(`${e.name}：${s.ends[e.id]}回（${pct(s.ends[e.id], tot)}）`));
   else L.push('なし');
-  L.push('■設定確定');
-  if (s.confirms.length) s.confirms.forEach((c) => L.push(`${confirmLabel(c)}${c.reason ? '（' + c.reason + '）' : ''}`));
-  else L.push('なし');
-  return L.join('\n');
+  return L;
 }
 
 async function shareText(s) {
@@ -525,7 +900,7 @@ async function shareText(s) {
 
 function exportBackup() {
   const data = JSON.stringify({ app: 'banzuke-counter', ver: 1, exportedAt: new Date().toISOString(), data: S }, null, 1);
-  saveFile(`banzuke_backup_${today().replace(/-/g, '')}.json`, data, 'application/json');
+  saveFile(`slot_backup_${today().replace(/-/g, '')}.json`, data, 'application/json');
 }
 
 async function restore(file) {
@@ -533,9 +908,9 @@ async function restore(file) {
     const j = JSON.parse(await file.text());
     if (!j || j.app !== 'banzuke-counter' || !j.data || !Array.isArray(j.data.sessions)) throw new Error('format');
     if (!confirm(`バックアップ（記録${j.data.sessions.length}件）から復元しますか？\n今のデータは置き換えられます。`)) return;
-    S = Object.assign({ activeId: null, sessions: [], stores: [], reasons: [] }, j.data);
+    S = Object.assign(emptyState(), j.data);
     S.sessions.forEach(normalize);
-    editingId = null;
+    editingId = null; newModel = null; loadFailed = false;
     save(); render();
     toast('復元しました');
   } catch (_) {
@@ -593,8 +968,27 @@ async function onClick(e) {
   if (!b) return;
   const a = b.dataset.act, id = b.dataset.id, d = Number(b.dataset.d), s = cur();
 
+  if (/^ot[A-Z]/.test(a)) { otClick(a, b, s); return; }
+
   switch (a) {
     case 'goRec': tab = 'rec'; render(); break;
+
+    case 'model': // 入力途中の店舗名などを消さないよう、再描画せずに切り替える
+      newModel = b.dataset.v;
+      document.querySelectorAll('[data-act="model"]').forEach((x) => x.classList.toggle('sel', x === b));
+      $('#newStartGRow').classList.toggle('hidden', newModel !== 'otome5');
+      break;
+
+    case 'stamp': {
+      if (d < 0 && s.stamps[id] === 0) break;
+      const sp = OT_STAMPS.find((x) => x.id === id);
+      s.stamps[id] += d;
+      if (sp.confirm) {
+        if (d > 0) s.confirms.push({ id: uid(), level: sp.confirm.level, kind: sp.confirm.kind, reason: `スタンプ「${sp.name}」`, g: null, source: 'stamp:' + id, at: Date.now() });
+        else removeLast(s, 'stamp:' + id);
+      }
+      pop = 'stamp-' + id; save(); render(); break;
+    }
 
     case 'role':
       s.roles[id] = Math.max(0, s.roles[id] + d);
@@ -659,7 +1053,11 @@ async function onClick(e) {
       break;
 
     case 'start': {
-      const ns = newSession($('#newDate').value || today(), $('#newStore').value.trim(), $('#newMachine').value.trim());
+      const model = newModel || S.lastModel;
+      const ns = newSession(model, $('#newDate').value || today(), $('#newStore').value.trim(), $('#newMachine').value.trim());
+      if (model === 'otome5') ns.startG = num($('#newStartG').value);
+      S.lastModel = model;
+      newModel = null;
       S.sessions.push(ns);
       S.activeId = ns.id;
       addStore(ns.store);
@@ -682,7 +1080,7 @@ async function onClick(e) {
     case 'endEdit': editingId = null; tab = 'rec'; render(); window.scrollTo(0, 0); break;
     case 'recDel': {
       const r = S.sessions.find((x) => x.id === id);
-      if (!confirm(`${r.date} ${r.store || ''} の記録を削除しますか？\nこの操作は元に戻せません。`)) break;
+      if (!confirm(`${MODELS[r.model].name} ${r.date} ${r.store || ''} の記録を削除しますか？\nこの操作は元に戻せません。`)) break;
       S.sessions = S.sessions.filter((x) => x.id !== id);
       if (editingId === id) editingId = null;
       save(); render(); toast('削除しました');
@@ -691,10 +1089,10 @@ async function onClick(e) {
     case 'recShare': shareText(S.sessions.find((x) => x.id === id)); break;
     case 'recCsv': {
       const r = S.sessions.find((x) => x.id === id);
-      exportCSV([r], `banzuke_${(r.date || today()).replace(/-/g, '')}_${r.machine || 'dai'}.csv`);
+      exportCSV([r], `${r.model}_${(r.date || today()).replace(/-/g, '')}_${r.machine || 'dai'}.csv`);
       break;
     }
-    case 'csvAll': exportCSV(S.sessions, `banzuke_all_${today().replace(/-/g, '')}.csv`); break;
+    case 'csvAll': exportCSV(S.sessions, `slot_all_${today().replace(/-/g, '')}.csv`); break;
     case 'backup': exportBackup(); break;
   }
 }
@@ -703,8 +1101,8 @@ function onInput(e) {
   const el = e.target;
   const s = cur();
   if (!s) return;
-  if (el.id === 'gInput') { s.games = num(el.value); save(); renderMain(); return; }
-  if (el.dataset.field) { s[el.dataset.field] = el.value; save(); renderHeader(); }
+  if (el.id === 'gInput') { s[MODELS[s.model].gField] = num(el.value); save(); renderMain(); return; }
+  if (el.dataset.field) { s[el.dataset.field] = el.dataset.field === 'startG' ? num(el.value) : el.value; save(); renderHeader(); }
 }
 
 function onChange(e) {
@@ -719,7 +1117,7 @@ async function init() {
   try {
     const saved = await DB.get('state');
     if (saved) { S = Object.assign(S, saved); S.sessions.forEach(normalize); }
-  } catch (e) { console.error(e); }
+  } catch (e) { console.error(e); loadFailed = true; }
   for (const e of ENDS) {
     try { const b = await DB.get('img:' + e.id); if (b) imgURLs[e.id] = URL.createObjectURL(b); } catch (_) { /* 画像なし */ }
   }

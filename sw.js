@@ -1,6 +1,6 @@
 // オフライン対応：アプリのファイルを端末に保存し、通信がなくても動くようにする
 // ファイルを更新したら CACHE の番号を上げる
-const CACHE = 'banzuke-v0.1.4';
+const CACHE = 'banzuke-v0.2.0';
 const ASSETS = [
   './',
   './index.html',
@@ -13,7 +13,7 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -24,7 +24,8 @@ self.addEventListener('activate', (e) => {
   );
 });
 
-// 保存済みのファイルをすぐ返し、通信できるときは裏で最新版に更新する
+// 保存済みのファイルを返す。更新は CACHE の番号を上げた時に、全ファイルまとめて入れ替える
+// （1つずつ更新すると、新旧のファイルが混ざって動かなくなることがあるため）
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
@@ -32,10 +33,7 @@ self.addEventListener('fetch', (e) => {
     caches.open(CACHE).then(async (cache) => {
       const key = req.mode === 'navigate' ? './index.html' : req;
       const cached = await cache.match(key, { ignoreSearch: true });
-      const net = fetch(req)
-        .then((res) => { if (res.ok) cache.put(key, res.clone()); return res; })
-        .catch(() => cached);
-      return cached || net;
+      return cached || fetch(req);
     })
   );
 });

@@ -1,6 +1,6 @@
 {
-  "name": "押忍！番長番付 カウンター",
-  "short_name": "番付カウンター",
+  "name": "スロットカウンター",
+  "short_name": "スロットカウンター",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
