@@ -153,6 +153,7 @@ main { padding: 12px; }
 .kinds button { min-height: 52px; font-weight: 700; }
 .kinds .stage-enbu { background: #ffedd5; border-color: #fdba74; color: #c2410c; }
 .kinds .stage-shien { background: #ede9fe; border-color: #c4b5fd; color: #6d28d9; }
+.zones button { font-size: 16px; padding: 0; }
 .charas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .charas button { min-height: 52px; font-weight: 700; padding: 0 4px; }
 .charas button.sel { border: 2px solid #fff; box-shadow: 0 0 0 3px #f59e0b; }

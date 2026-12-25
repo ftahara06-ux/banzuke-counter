@@ -1,6 +1,6 @@
 'use strict';
 
-const VER = '0.2.0';
+const VER = '0.3.0';
 
 /* ===== 機種 ===== */
 const MODELS = {
@@ -42,6 +42,7 @@ const TROPHIES = [
 
 /* ===== マスタデータ（戦国乙女5） ===== */
 const OT_MAX_CYCLE = 6;
+const OT_ZONES = [50, 100, 200, 300, 400, 500]; // 1周期目の規定ゲーム数の区切り
 const OT_STAGES = { enbu: '焔舞', shien: '紫炎' };
 const OT_STRAPS = [
   { id: 'goemon', name: 'ゴエモン', diff: true },
@@ -504,6 +505,7 @@ function commitConfirm() {
 
 /* ===== 戦国乙女5 ===== */
 const otWin = (e) => e.type !== 'strap' && e.result === 'win';
+const otZoneOf = (g) => [...OT_ZONES].reverse().find((z) => g != null && g >= z) ?? null;
 const otStrap = (id) => OT_STRAPS.find((x) => x.id === id);
 
 // 履歴を「当たりまで」の単位に分ける。strap は滞在モード（3体を優先し、同じなら新しい方）
@@ -541,7 +543,15 @@ function otStats(s) {
   };
   const isKan = (b) => !!b.strap && b.strap.chara === 'kansuke';
   const known = wins.filter((b) => b.strap);
+  const first = omens.filter((e) => e.cycle === 1);
+  const zoned = first.filter((e) => e.zone);
   return {
+    zoneN: zoned.length,
+    zoneNone: first.length - zoned.length,
+    zones: OT_ZONES.map((z) => {
+      const a = zoned.filter((e) => e.zone === z);
+      return { z, n: a.length, w: a.filter(otWin).length };
+    }),
     wins, now,
     total: Math.max(0, sumG + nowG - (s.startG || 0)),
     avg: wins.length ? Math.round(sumG / wins.length) : null,
@@ -565,7 +575,7 @@ const otStrapText = (x) => (x ? `${otStrap(x.chara).name} ${x.n}体` : '不明')
 function otEntryText(e) {
   if (e.type === 'strap') return `ストラップ ${otStrapText(e)}`;
   const g = e.g != null ? e.g + 'G' : '';
-  if (e.type === 'omen') return [`${e.cycle}周期目`, g, OT_STAGES[e.stage], RESULTS[e.result]].filter(Boolean).join(' ');
+  if (e.type === 'omen') return [`${e.cycle}周期目`, g, e.zone ? `(${e.zone}G選択)` : '', OT_STAGES[e.stage], RESULTS[e.result]].filter(Boolean).join(' ');
   return [`${e.cycle}周期目`, g, '乙女アタック', e.entered ? '突入' : '非突入', e.entered ? RESULTS[e.result] : ''].filter(Boolean).join(' ');
 }
 function otBrief(s) {
@@ -586,7 +596,7 @@ function otEntryHTML(e) {
   if (e.type === 'strap') {
     return `<li><button class="hitem" data-act="otEdit" data-id="${e.id}"><span class="hno"></span><span class="hg"></span><span class="htype t-strap">ストラップ</span><span>${otStrapText(e)}</span></button></li>`;
   }
-  const tag = e.type === 'omen' ? `<span class="htype t-${e.stage}">${OT_STAGES[e.stage]}</span>` : `<span class="htype t-direct">乙女アタック</span>`;
+  const tag = e.type === 'omen' ? `<span class="htype t-${e.stage}">${OT_STAGES[e.stage]}</span>${e.zone ? `<span class="htype t-strap">${e.zone}G選択</span>` : ''}` : `<span class="htype t-direct">乙女アタック</span>`;
   const res = e.type === 'attack' && !e.entered
     ? `<span class="hres r-lose">非突入</span>`
     : `<span class="hres r-${e.result}">${RESULTS[e.result]}</span>`;
@@ -618,6 +628,11 @@ function otPlayHTML(s) {
   h += `<section class="sec"><h2>周期別</h2><table class="tbl">
     <thead><tr><th>周期</th><th>前兆</th><th>当たり</th><th>割合</th><th>アタック当たり</th></tr></thead><tbody>
     ${st.cycles.map((x) => `<tr><td>${x.c}周期目</td><td>${x.n}</td><td>${x.w}</td><td>${pct(x.w, x.n)}</td><td>${x.aw}</td></tr>`).join('')}
+    </tbody></table></section>`;
+
+  h += `<section class="sec"><h2>1周期目のゲーム数<small>未選択 ${st.zoneNone}回</small></h2><table class="tbl">
+    <thead><tr><th>区切り</th><th>回数</th><th>割合</th><th>当たり</th></tr></thead><tbody>
+    ${st.zones.map((x) => `<tr><td>${x.z}G</td><td>${x.n}</td><td>${pct(x.n, st.zoneN)}</td><td>${x.w}</td></tr>`).join('')}
     </tbody></table></section>`;
 
   h += `<section class="sec"><h2>焔舞と紫炎</h2><table class="tbl">
@@ -669,7 +684,9 @@ function otOpen(type, id) {
   if (d.type === 'omen') {
     h += `<p class="lbl">種類</p><div class="kinds">${Object.entries(OT_STAGES).map(([k, v]) =>
       `<button class="stage-${k} ${cls(d.stage === k)}" data-act="otPick" data-k="stage" data-v="${k}">${v}</button>`).join('')}</div>
-      <div style="margin-top:12px">${gField}</div>${results}`;
+      <div style="margin-top:12px">${gField}</div>
+      <div id="otZone" class="${d.cycle === 1 ? '' : 'hidden'}"><p class="lbl">1周期目に選ばれたゲーム数（わからない時は選ばなくてOK）</p>
+      <div class="levels zones">${OT_ZONES.map((z) => `<button data-act="otZone" data-v="${z}">${z}</button>`).join('')}</div></div>${results}`;
   } else {
     h += `<p class="lbl">巫女ポイント0pt時の結果</p><div class="kinds">
       <button class="${cls(d.entered === false)}" data-act="otMiss">非突入（記録）</button>
@@ -679,6 +696,10 @@ function otOpen(type, id) {
   h += `<p id="sheetErr" class="err"></p>`;
   if (id) h += `<button class="danger wide" data-act="otDel">この履歴を削除</button>`;
   openSheet(h);
+  otMarkZone();
+}
+function otMarkZone() {
+  document.querySelectorAll('[data-act="otZone"]').forEach((x) => x.classList.toggle('sel', Number(x.dataset.v) === odraft.zone));
 }
 
 // target は「どの当たりのストラップか」。'' は今のハマり中、それ以外は当たりの記録のID
@@ -738,8 +759,13 @@ function otClick(a, b, s) {
       const k = b.dataset.k;
       d[k] = k === 'cycle' ? Number(v) : v;
       document.querySelectorAll(`[data-act="otPick"][data-k="${k}"]`).forEach((x) => x.classList.toggle('sel', x === b));
+      if (k === 'cycle' && $('#otZone')) $('#otZone').classList.toggle('hidden', d.cycle !== 1);
       sheetErr(''); break;
     }
+    case 'otZone': // もう一度押すと未選択に戻る。手で選んだ後は自動で変えない
+      d.zone = d.zone === Number(v) ? null : Number(v);
+      d.zoneManual = true;
+      otMarkZone(); break;
     case 'otEnter':
       d.entered = true;
       document.querySelector('[data-act="otMiss"]').classList.remove('sel');
@@ -751,7 +777,10 @@ function otClick(a, b, s) {
       if (d.type === 'omen' && !d.stage) { sheetErr('先に焔舞か紫炎を選んでください'); break; }
       if (v === 'win' && g == null) { sheetErr('当たりの時はゲーム数を入力してください'); break; }
       const rec = { ...base(), cycle: d.cycle, g, result: v };
-      if (d.type === 'omen') rec.stage = d.stage; else rec.entered = true;
+      if (d.type === 'omen') {
+        rec.stage = d.stage;
+        if (d.cycle === 1) { rec.zone = d.zone ?? null; rec.zoneManual = !!d.zoneManual; }
+      } else rec.entered = true;
       otCommit(rec); break;
     }
     case 'otStrapSave':
@@ -775,10 +804,12 @@ function otCsvRows(s, base) {
     [...base, '集計', '乙女アタック突入', '', '', '', st.atk.inn, '', `${pct(st.atk.inn, st.atk.n)}（0pt到達${st.atk.n}回）`],
   ];
   if (st.atkKan.n) rows.push([...base, '集計', '乙女アタック突入（カンスケ中）', '', '', '', st.atkKan.inn, '', `${pct(st.atkKan.inn, st.atkKan.n)}（0pt到達${st.atkKan.n}回）`]);
+  st.zones.forEach((x) => rows.push([...base, '集計', `1周期目 ${x.z}G選択`, 1, '', '', x.n, '', `${pct(x.n, st.zoneN)}（当たり${x.w}回）`]));
+  rows.push([...base, '集計', '1周期目 未選択', 1, '', '', st.zoneNone, '', '']);
   [...st.wins, st.now].forEach((b, i) => b.entries.forEach((e) => {
     const no = b.win ? `${i + 1}回目の当たりまで` : '当たりなし（終了時）';
     if (e.type === 'strap') rows.push([...base, '履歴', '乙女ストラップ', '', otStrap(e.chara).name, `${e.n}体`, '', '', no]);
-    else rows.push([...base, '履歴', e.type === 'omen' ? '前兆' : '乙女アタック', e.cycle, e.type === 'omen' ? OT_STAGES[e.stage] : (e.entered ? '突入' : '非突入'), e.result ? RESULTS[e.result] : '', '', e.g ?? '', no]);
+    else rows.push([...base, '履歴', e.type === 'omen' ? '前兆' : '乙女アタック', e.cycle, e.type === 'omen' ? OT_STAGES[e.stage] : (e.entered ? '突入' : '非突入'), e.result ? RESULTS[e.result] : '', '', e.g ?? '', e.zone ? `${no}・${e.zone}G選択` : no]);
   }));
   OT_STAMPS.forEach((x) => rows.push([...base, 'スタンプ', x.name, '', '', '', s.stamps[x.id], '', '']));
   return rows;
@@ -793,6 +824,9 @@ function otSummary(s) {
   L.push(`${nw}回（${prob(st.total, nw)}）／平均 ${st.avg ?? '—'}G`);
   L.push('■周期別（当たり/前兆）');
   st.cycles.filter((x) => x.n || x.aw).forEach((x) => L.push(`${x.c}周期目：${x.w}/${x.n}（${pct(x.w, x.n)}）${x.aw ? `・アタック当たり${x.aw}回` : ''}`));
+  L.push('■1周期目のゲーム数');
+  if (st.zoneN) st.zones.filter((x) => x.n).forEach((x) => L.push(`${x.z}G：${x.n}回（${pct(x.n, st.zoneN)}）・当たり${x.w}回`));
+  L.push(`未選択：${st.zoneNone}回`);
   L.push('■焔舞と紫炎');
   st.stages.forEach((x) => L.push(`${x.name}：${x.n}回（${pct(x.n, st.omenN)}）・成功 ${x.w}/${x.n}`));
   L.push('■乙女アタック');
@@ -1101,6 +1135,7 @@ function onInput(e) {
   const el = e.target;
   const s = cur();
   if (!s) return;
+  if (el.id === 'otG' && odraft && odraft.type === 'omen' && !odraft.zoneManual) { odraft.zone = otZoneOf(num(el.value)); otMarkZone(); return; }
   if (el.id === 'gInput') { s[MODELS[s.model].gField] = num(el.value); save(); renderMain(); return; }
   if (el.dataset.field) { s[el.dataset.field] = el.dataset.field === 'startG' ? num(el.value) : el.value; save(); renderHeader(); }
 }

@@ -1,6 +1,6 @@
 // オフライン対応：アプリのファイルを端末に保存し、通信がなくても動くようにする
 // ファイルを更新したら CACHE の番号を上げる
-const CACHE = 'banzuke-v0.2.0';
+const CACHE = 'banzuke-v0.3.0';
 const ASSETS = [
   './',
   './index.html',
